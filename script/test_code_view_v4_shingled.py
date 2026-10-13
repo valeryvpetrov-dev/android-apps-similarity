@@ -8,8 +8,10 @@ Run from project root or script/ directory:
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 _SCRIPT_DIR = Path(__file__).resolve().parent
 _PROJECT_ROOT = _SCRIPT_DIR.parent
@@ -57,6 +59,39 @@ def _feature_dict(pairs: dict[str, str]) -> dict:
         "total_methods": len(pairs),
         "mode": MODE,
     }
+
+
+class TestMethodBodyChangeExtractionParameters(unittest.TestCase):
+    def test_two_to_three_opcodes_keep_comparable_shingled_evidence(self):
+        from script.code_view_v4 import _method_fingerprint
+        from script.method_body_change_evidence import build_method_body_change_evidence
+
+        method_id = "Lcom/phd/manifestcases/AlternateActivity;-><init>()V"
+        # invoke-direct, return-void -> добавлен invoke-static.
+        before = (0x70, 0x0e)
+        after = (0x70, 0x71, 0x0e)
+        self.assertTrue(_method_fingerprint(before).startswith("B:"))
+        self.assertTrue(_method_fingerprint(after).startswith("S:"))
+        with tempfile.TemporaryDirectory() as tmp:
+            apk = Path(tmp) / "input.apk"
+            apk.touch()
+            for size in (DEFAULT_SHINGLE_SIZE, 5):
+                with self.subTest(shingle_size=size), mock.patch.object(
+                    code_v4_shingled, "_collect_methods_from_apk",
+                    side_effect=[[(method_id, before)], [(method_id, after)]],
+                ):
+                    left = extract_code_view_v4_shingled(apk, shingle_size=size)
+                    right = extract_code_view_v4_shingled(apk, shingle_size=size)
+                evidence = build_method_body_change_evidence(
+                    {"code_v4_shingled": left}, {"code_v4_shingled": right}, ["code"],
+                )
+                self.assertEqual(evidence["comparison_status"], "observed")
+                self.assertEqual(evidence["representation_parameters"], {"shingle_size": size})
+                self.assertEqual(evidence["backends"], ["B"])
+                self.assertEqual(evidence["changed_methods"][0]["method_id"], method_id)
+                self.assertEqual(left["method_fingerprints"][method_id], shingled_method_fingerprint(list(before), size))
+                self.assertEqual(right["method_fingerprints"][method_id], shingled_method_fingerprint(list(after), size))
+                self.assertFalse(evidence["score_included"])
 
 
 # ---------------------------------------------------------------------------

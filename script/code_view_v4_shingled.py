@@ -227,6 +227,7 @@ def extract_code_view_v4_shingled(
                 "method_fingerprints": dict[str, str],
                 "total_methods": int,
                 "mode": "v4_shingled",
+                "shingle_size": int,
             }
 
         or ``None`` when ``apk_path`` does not exist or is not a file.
@@ -250,6 +251,7 @@ def extract_code_view_v4_shingled(
         "method_fingerprints": method_fingerprints,
         "total_methods": len(method_fingerprints),
         "mode": MODE,
+        "shingle_size": shingle_size,
     }
 
 
