@@ -296,6 +296,13 @@ except Exception:
     from evidence_formatter import collect_evidence_from_pairwise  # type: ignore[no-redef]
 
 try:
+    from script.manifest_component_evidence import build_manifest_component_delta
+except Exception:
+    from manifest_component_evidence import (  # type: ignore[no-redef]
+        build_manifest_component_delta,
+    )
+
+try:
     from script.added_code_direct_evidence import (
         ADDED_CODE_DIRECT_EVIDENCE_POLICY_ID,
         build_added_code_direct_evidence_fields,
@@ -3093,6 +3100,26 @@ def _build_shortcut_pair_row(
         "signature_match": dict(signature_match),
     }
 
+    shortcut_discovery_cache: dict[str, str | None] = {}
+    apk_a = resolve_apk_path(
+        candidate,
+        app_a_raw,
+        "a",
+        app_a,
+        shortcut_discovery_cache,
+    )
+    apk_b = resolve_apk_path(
+        candidate,
+        app_b_raw,
+        "b",
+        app_b,
+        shortcut_discovery_cache,
+    )
+    pair_row["manifest_component_delta"] = build_manifest_component_delta(
+        apk_a,
+        apk_b,
+    )
+
     # DEEP-26-SHORTCUT-EVIDENCE-FILL: пробросить per_view_scores из screening,
     # чтобы collect_evidence_from_pairwise построил per-layer Evidence.
     per_view_scores = candidate.get("per_view_scores")
@@ -3426,6 +3453,10 @@ def _compute_pair_row_with_caches(
                     "packaging_evidence_error": str(packaging_error),
                 }
             )
+    pair_row["manifest_component_delta"] = build_manifest_component_delta(
+        apk_a,
+        apk_b,
+    )
     pair_row["elapsed_ms_deep"] = int(round((time.perf_counter() - deep_start) * 1000))
     pair_row["evidence"] = collect_evidence_from_pairwise(pair_row)
     return pair_row

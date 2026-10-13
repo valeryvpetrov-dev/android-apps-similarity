@@ -593,7 +593,9 @@ def collect_evidence_from_pairwise(pair_row: dict) -> list[dict]:
     """Построить список Evidence из pair_row.
 
     Правила:
-    - если status=='analysis_failed' -> [];
+    - если status=='analysis_failed', сохраняется только уже построенная
+      запись ``manifest_component_delta`` (если она есть), остальные сигналы
+      не формируются;
     - если в pair_row есть per-view scores (поля ``per_view_jaccard`` /
       ``per_view_scores`` / ``prior_per_view_scores``, см.
       ``_PER_VIEW_SCORE_FIELDS``) — для каждого слоя из views_used,
@@ -615,10 +617,24 @@ def collect_evidence_from_pairwise(pair_row: dict) -> list[dict]:
     """
     if not isinstance(pair_row, dict):
         return []
+    manifest_component_delta = pair_row.get("manifest_component_delta")
+    manifest_component_evidence = (
+        dict(manifest_component_delta)
+        if isinstance(manifest_component_delta, dict)
+        and manifest_component_delta.get("signal_type")
+        == "manifest_component_delta"
+        else None
+    )
     if pair_row.get("status") == "analysis_failed":
-        return []
+        return (
+            [manifest_component_evidence]
+            if manifest_component_evidence is not None
+            else []
+        )
 
     evidence: list[dict] = []
+    if manifest_component_evidence is not None:
+        evidence.append(manifest_component_evidence)
 
     views_used = pair_row.get("views_used")
     per_view_scores = _extract_per_view_scores(pair_row)
@@ -943,6 +959,7 @@ _SIGNAL_LABELS = {
     "c05_static_evidence": (
         "статические признаки добавленного кода и изменений APK-контейнера"
     ),
+    "manifest_component_delta": "направленное изменение компонентов манифеста",
     "semantic_multiview_score_promotion": (
         "семантическое подтверждение по нескольким представлениям"
     ),
@@ -953,23 +970,55 @@ def _stage_label(stage: str) -> str:
     return _STAGE_LABELS.get(stage, stage)
 
 
-def _signal_description(signal_type: str, ref: str) -> str:
+def _manifest_component_description(item: dict) -> str:
+    if item.get("extraction_status") != "complete":
+        error = item.get("extraction_error")
+        suffix = ": {}".format(error) if isinstance(error, str) and error else ""
+        return "не удалось извлечь компоненты манифеста{}".format(suffix)
+
+    fragments: list[str] = []
+    for field, label in (("added", "добавлено"), ("removed", "удалено")):
+        values = item.get(field)
+        if not isinstance(values, list):
+            continue
+        named = [
+            "{} {}".format(value.get("type"), value.get("name"))
+            for value in values
+            if isinstance(value, dict)
+            and isinstance(value.get("type"), str)
+            and isinstance(value.get("name"), str)
+        ]
+        if named:
+            fragments.append("{}: {}".format(label, ", ".join(named)))
+    if not fragments:
+        return "изменений компонентов манифеста нет"
+    return "изменение компонентов манифеста; {}".format("; ".join(fragments))
+
+
+def _signal_description(signal_type: str, ref: str, item: dict | None = None) -> str:
     if signal_type == "layer_score":
         return "сходство по слою {}".format(ref)
+    if signal_type == "manifest_component_delta" and isinstance(item, dict):
+        return _manifest_component_description(item)
     if signal_type in _SIGNAL_LABELS:
         return _SIGNAL_LABELS[signal_type]
     return "сигнал {}".format(signal_type)
 
 
-def _evidence_sort_key(item: dict) -> tuple[int, float]:
+def _evidence_sort_key(item: dict) -> tuple[int, int, float]:
     stage = item.get("source_stage", "")
     stage_order = _STAGE_ORDER.get(stage, 99)
     try:
         magnitude = float(item.get("magnitude", 0.0))
     except (TypeError, ValueError):
         magnitude = 0.0
+    signal_priority = (
+        0
+        if item.get("signal_type") == "manifest_component_delta" and magnitude > 0.0
+        else 1
+    )
     # magnitude по убыванию -> отрицательный ключ
-    return (stage_order, -magnitude)
+    return (stage_order, signal_priority, -magnitude)
 
 
 def format_evidence_as_text(
@@ -1012,7 +1061,7 @@ def format_evidence_as_text(
         lines.append(
             "{stage}: {desc} (сила ≈ {magnitude:.2f}, источник: {ref})".format(
                 stage=_stage_label(stage),
-                desc=_signal_description(signal_type, ref),
+                desc=_signal_description(signal_type, ref, item),
                 magnitude=magnitude,
                 ref=ref,
             )
@@ -1174,6 +1223,7 @@ _MARKDOWN_SIGNAL_LABELS_RU = {
     "library_noise": "Библиотечный шум",
     "framework_shift_evidence": "Смена каркаса приложения",
     "c05_static_evidence": "Статические признаки добавленного кода",
+    "manifest_component_delta": "Изменение компонентов манифеста",
     "shortcut_applied": "Применён короткий путь",
     "timeout": "Превышен лимит времени",
 }
@@ -1184,6 +1234,7 @@ _MARKDOWN_SIGNAL_LABELS_EN = {
     "library_noise": "Library noise",
     "framework_shift_evidence": "Framework shift evidence",
     "c05_static_evidence": "Static added-code evidence",
+    "manifest_component_delta": "Manifest component delta",
     "shortcut_applied": "Shortcut applied",
     "timeout": "Timeout exceeded",
 }
@@ -1268,6 +1319,9 @@ def _hint_fragment(item: dict) -> str | None:
     except (TypeError, ValueError):
         return None
 
+    if signal_type == "manifest_component_delta":
+        return _manifest_component_description(item)
+
     if signal_type == "layer_score":
         return "{ref}={magnitude:.2f}".format(ref=ref.strip(), magnitude=magnitude)
     if signal_type == "signature_match":
@@ -1324,9 +1378,12 @@ def render_single_evidence(evidence: dict, locale: str = "ru") -> str:
         magnitude = float(evidence.get("magnitude", 0.0))
     except (TypeError, ValueError):
         magnitude = 0.0
+    signal = _signal_label_markdown(signal_type, locale)
+    if signal_type == "manifest_component_delta":
+        signal = "{}: {}".format(signal, _manifest_component_description(evidence))
     return "| {stage} | {signal} | {magnitude:.2f} | {ref} |".format(
         stage=stage,
-        signal=_signal_label_markdown(signal_type, locale),
+        signal=signal,
         magnitude=magnitude,
         ref=ref,
     )
