@@ -593,9 +593,9 @@ def collect_evidence_from_pairwise(pair_row: dict) -> list[dict]:
     """Построить список Evidence из pair_row.
 
     Правила:
-    - если status=='analysis_failed', сохраняется только уже построенная
-      запись ``manifest_component_delta`` (если она есть), остальные сигналы
-      не формируются;
+    - если status=='analysis_failed', сохраняются только уже построенные
+      записи ``manifest_component_delta`` и ``manifest_permission_delta``
+      (если они есть), остальные сигналы не формируются;
     - если в pair_row есть per-view scores (поля ``per_view_jaccard`` /
       ``per_view_scores`` / ``prior_per_view_scores``, см.
       ``_PER_VIEW_SCORE_FIELDS``) — для каждого слоя из views_used,
@@ -625,16 +625,29 @@ def collect_evidence_from_pairwise(pair_row: dict) -> list[dict]:
         == "manifest_component_delta"
         else None
     )
+    manifest_permission_delta = pair_row.get("manifest_permission_delta")
+    manifest_permission_evidence = (
+        dict(manifest_permission_delta)
+        if isinstance(manifest_permission_delta, dict)
+        and manifest_permission_delta.get("signal_type")
+        == "manifest_permission_delta"
+        else None
+    )
     if pair_row.get("status") == "analysis_failed":
-        return (
-            [manifest_component_evidence]
-            if manifest_component_evidence is not None
-            else []
-        )
+        return [
+            item
+            for item in (
+                manifest_component_evidence,
+                manifest_permission_evidence,
+            )
+            if item is not None
+        ]
 
     evidence: list[dict] = []
     if manifest_component_evidence is not None:
         evidence.append(manifest_component_evidence)
+    if manifest_permission_evidence is not None:
+        evidence.append(manifest_permission_evidence)
 
     views_used = pair_row.get("views_used")
     per_view_scores = _extract_per_view_scores(pair_row)
@@ -960,6 +973,7 @@ _SIGNAL_LABELS = {
         "статические признаки добавленного кода и изменений APK-контейнера"
     ),
     "manifest_component_delta": "направленное изменение компонентов манифеста",
+    "manifest_permission_delta": "изменение имён запрошенных разрешений",
     "semantic_multiview_score_promotion": (
         "семантическое подтверждение по нескольким представлениям"
     ),
@@ -995,11 +1009,35 @@ def _manifest_component_description(item: dict) -> str:
     return "изменение компонентов манифеста; {}".format("; ".join(fragments))
 
 
+def _manifest_permission_description(item: dict) -> str:
+    if item.get("extraction_status") != "complete":
+        error = item.get("extraction_error")
+        suffix = ": {}".format(error) if isinstance(error, str) and error else ""
+        return "Не удалось извлечь имена запрошенных разрешений{}".format(suffix)
+
+    fragments: list[str] = []
+    for field, label in (
+        ("added", "Добавлены имена запрошенных разрешений"),
+        ("removed", "Удалены имена запрошенных разрешений"),
+    ):
+        values = item.get(field)
+        if not isinstance(values, list):
+            continue
+        names = [value for value in values if isinstance(value, str)]
+        if names:
+            fragments.append("{}: {}".format(label, ", ".join(names)))
+    if not fragments:
+        return "Набор имён запрошенных разрешений не изменился"
+    return "; ".join(fragments)
+
+
 def _signal_description(signal_type: str, ref: str, item: dict | None = None) -> str:
     if signal_type == "layer_score":
         return "сходство по слою {}".format(ref)
     if signal_type == "manifest_component_delta" and isinstance(item, dict):
         return _manifest_component_description(item)
+    if signal_type == "manifest_permission_delta" and isinstance(item, dict):
+        return _manifest_permission_description(item)
     if signal_type in _SIGNAL_LABELS:
         return _SIGNAL_LABELS[signal_type]
     return "сигнал {}".format(signal_type)
@@ -1014,7 +1052,9 @@ def _evidence_sort_key(item: dict) -> tuple[int, int, float]:
         magnitude = 0.0
     signal_priority = (
         0
-        if item.get("signal_type") == "manifest_component_delta" and magnitude > 0.0
+        if item.get("signal_type")
+        in {"manifest_component_delta", "manifest_permission_delta"}
+        and magnitude > 0.0
         else 1
     )
     # magnitude по убыванию -> отрицательный ключ
@@ -1224,6 +1264,7 @@ _MARKDOWN_SIGNAL_LABELS_RU = {
     "framework_shift_evidence": "Смена каркаса приложения",
     "c05_static_evidence": "Статические признаки добавленного кода",
     "manifest_component_delta": "Изменение компонентов манифеста",
+    "manifest_permission_delta": "Изменение имён запрошенных разрешений",
     "shortcut_applied": "Применён короткий путь",
     "timeout": "Превышен лимит времени",
 }
@@ -1235,6 +1276,7 @@ _MARKDOWN_SIGNAL_LABELS_EN = {
     "framework_shift_evidence": "Framework shift evidence",
     "c05_static_evidence": "Static added-code evidence",
     "manifest_component_delta": "Manifest component delta",
+    "manifest_permission_delta": "Requested permission name delta",
     "shortcut_applied": "Shortcut applied",
     "timeout": "Timeout exceeded",
 }
@@ -1321,6 +1363,8 @@ def _hint_fragment(item: dict) -> str | None:
 
     if signal_type == "manifest_component_delta":
         return _manifest_component_description(item)
+    if signal_type == "manifest_permission_delta":
+        return _manifest_permission_description(item)
 
     if signal_type == "layer_score":
         return "{ref}={magnitude:.2f}".format(ref=ref.strip(), magnitude=magnitude)
@@ -1381,6 +1425,8 @@ def render_single_evidence(evidence: dict, locale: str = "ru") -> str:
     signal = _signal_label_markdown(signal_type, locale)
     if signal_type == "manifest_component_delta":
         signal = "{}: {}".format(signal, _manifest_component_description(evidence))
+    if signal_type == "manifest_permission_delta":
+        signal = "{}: {}".format(signal, _manifest_permission_description(evidence))
     return "| {stage} | {signal} | {magnitude:.2f} | {ref} |".format(
         stage=stage,
         signal=signal,
