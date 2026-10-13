@@ -117,7 +117,18 @@ class MethodBodyChangeEvidenceTests(unittest.TestCase):
         self.assertEqual(items, [result])
         self.assertIn(METHOD, " ".join(evidence_formatter.format_evidence_as_text(items)))
         self.assertIn(METHOD, evidence_formatter.format_hint_from_evidence(items))
-        self.assertIn(METHOD, evidence_formatter.render_single_evidence(result))
+        markdown = evidence_formatter.render_single_evidence(result)
+        self.assertIn("&lt;init&gt;()V", markdown)
+        self.assertNotIn("<init>", markdown)
+
+    def test_markdown_escapes_identifier_without_changing_plain_text(self):
+        method_id = "Lexample/A&B|C;-><init>()V"
+        result = self.compare(views({method_id: FP_A}), views({method_id: FP_B}))
+        markdown = evidence_formatter.render_single_evidence(result)
+        self.assertIn("Lexample/A&amp;B&#124;C;-&gt;&lt;init&gt;()V", markdown)
+        self.assertEqual(markdown.count("|"), 5)
+        self.assertIn(method_id, evidence_formatter.format_hint_from_evidence([result]))
+        self.assertEqual(result["changed_methods"][0]["method_id"], method_id)
 
 
 if __name__ == "__main__":

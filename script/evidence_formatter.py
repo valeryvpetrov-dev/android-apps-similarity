@@ -25,6 +25,7 @@ Reader path (EXEC-088-READER): `format_evidence_as_text`,
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+from html import escape
 
 
 @dataclass(frozen=True)
@@ -1541,7 +1542,9 @@ def render_single_evidence(evidence: dict, locale: str = "ru") -> str:
     if signal_type == "manifest_filter_delta":
         signal = "{}: {}".format(signal, _manifest_filter_description(evidence))
     if signal_type == "method_body_change":
-        signal = _method_body_change_description(evidence)
+        # Markdown проходит через HTML-рендер: <init> должен остаться текстом,
+        # а разделитель | внутри идентификатора — содержимым одной ячейки.
+        signal = escape(_method_body_change_description(evidence)).replace("|", "&#124;")
     return "| {stage} | {signal} | {magnitude:.2f} | {ref} |".format(
         stage=stage,
         signal=signal,
