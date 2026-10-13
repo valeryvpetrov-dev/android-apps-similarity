@@ -594,7 +594,8 @@ def collect_evidence_from_pairwise(pair_row: dict) -> list[dict]:
 
     Правила:
     - если status=='analysis_failed', сохраняются только уже построенные
-      записи ``manifest_component_delta`` и ``manifest_permission_delta``
+      записи ``manifest_component_delta``, ``manifest_permission_delta`` и
+      ``manifest_filter_delta``
       (если они есть), остальные сигналы не формируются;
     - если в pair_row есть per-view scores (поля ``per_view_jaccard`` /
       ``per_view_scores`` / ``prior_per_view_scores``, см.
@@ -633,12 +634,20 @@ def collect_evidence_from_pairwise(pair_row: dict) -> list[dict]:
         == "manifest_permission_delta"
         else None
     )
+    manifest_filter_delta = pair_row.get("manifest_filter_delta")
+    manifest_filter_evidence = (
+        dict(manifest_filter_delta)
+        if isinstance(manifest_filter_delta, dict)
+        and manifest_filter_delta.get("signal_type") == "manifest_filter_delta"
+        else None
+    )
     if pair_row.get("status") == "analysis_failed":
         return [
             item
             for item in (
                 manifest_component_evidence,
                 manifest_permission_evidence,
+                manifest_filter_evidence,
             )
             if item is not None
         ]
@@ -648,6 +657,8 @@ def collect_evidence_from_pairwise(pair_row: dict) -> list[dict]:
         evidence.append(manifest_component_evidence)
     if manifest_permission_evidence is not None:
         evidence.append(manifest_permission_evidence)
+    if manifest_filter_evidence is not None:
+        evidence.append(manifest_filter_evidence)
 
     views_used = pair_row.get("views_used")
     per_view_scores = _extract_per_view_scores(pair_row)
@@ -974,6 +985,7 @@ _SIGNAL_LABELS = {
     ),
     "manifest_component_delta": "направленное изменение компонентов манифеста",
     "manifest_permission_delta": "изменение имён запрошенных разрешений",
+    "manifest_filter_delta": "изменение структуры intent-filter манифеста",
     "semantic_multiview_score_promotion": (
         "семантическое подтверждение по нескольким представлениям"
     ),
@@ -1031,6 +1043,75 @@ def _manifest_permission_description(item: dict) -> str:
     return "; ".join(fragments)
 
 
+def _format_filter_mapping(value: object) -> str:
+    if not isinstance(value, dict):
+        return "{}"
+    return "{" + ", ".join(
+        "{}={}".format(key, field_value)
+        for key, field_value in sorted(value.items())
+        if isinstance(key, str) and isinstance(field_value, str)
+    ) + "}"
+
+
+def _manifest_filter_description(item: dict) -> str:
+    if item.get("extraction_status") != "complete":
+        error = item.get("extraction_error")
+        suffix = ": {}".format(error) if isinstance(error, str) and error else ""
+        return "Не удалось извлечь структуру intent-filter{}".format(suffix)
+
+    fragments: list[str] = []
+    for field, label in (
+        ("added", "Добавлен intent-filter"),
+        ("removed", "Удалён intent-filter"),
+    ):
+        values = item.get(field)
+        if not isinstance(values, list):
+            continue
+        for value in values:
+            if not isinstance(value, dict):
+                continue
+            parent_type = value.get("parent_type")
+            parent_name = value.get("parent_name")
+            if not isinstance(parent_type, str) or not isinstance(
+                parent_name, str
+            ):
+                continue
+            details = ["{} {}".format(parent_type, parent_name)]
+            actions = value.get("actions")
+            if isinstance(actions, list) and actions:
+                details.append(
+                    "action=[{}]".format(
+                        ", ".join(str(action) for action in actions)
+                    )
+                )
+            categories = value.get("categories")
+            if isinstance(categories, list) and categories:
+                details.append(
+                    "category=[{}]".format(
+                        ", ".join(str(category) for category in categories)
+                    )
+                )
+            data = value.get("data")
+            if isinstance(data, list) and data:
+                details.append(
+                    "data=[{}]".format(
+                        ", ".join(
+                            _format_filter_mapping(entry) for entry in data
+                        )
+                    )
+                )
+            attributes = value.get("attributes")
+            if isinstance(attributes, dict) and attributes:
+                details.append("attrs={}".format(_format_filter_mapping(attributes)))
+            count = value.get("count")
+            if isinstance(count, int) and count > 0:
+                details.append("count={}".format(count))
+            fragments.append("{}: {}".format(label, "; ".join(details)))
+    if not fragments:
+        return "Структура intent-filter в заявленной области не изменилась"
+    return "; ".join(fragments)
+
+
 def _signal_description(signal_type: str, ref: str, item: dict | None = None) -> str:
     if signal_type == "layer_score":
         return "сходство по слою {}".format(ref)
@@ -1038,6 +1119,8 @@ def _signal_description(signal_type: str, ref: str, item: dict | None = None) ->
         return _manifest_component_description(item)
     if signal_type == "manifest_permission_delta" and isinstance(item, dict):
         return _manifest_permission_description(item)
+    if signal_type == "manifest_filter_delta" and isinstance(item, dict):
+        return _manifest_filter_description(item)
     if signal_type in _SIGNAL_LABELS:
         return _SIGNAL_LABELS[signal_type]
     return "сигнал {}".format(signal_type)
@@ -1053,7 +1136,11 @@ def _evidence_sort_key(item: dict) -> tuple[int, int, float]:
     signal_priority = (
         0
         if item.get("signal_type")
-        in {"manifest_component_delta", "manifest_permission_delta"}
+        in {
+            "manifest_component_delta",
+            "manifest_permission_delta",
+            "manifest_filter_delta",
+        }
         and magnitude > 0.0
         else 1
     )
@@ -1265,6 +1352,7 @@ _MARKDOWN_SIGNAL_LABELS_RU = {
     "c05_static_evidence": "Статические признаки добавленного кода",
     "manifest_component_delta": "Изменение компонентов манифеста",
     "manifest_permission_delta": "Изменение имён запрошенных разрешений",
+    "manifest_filter_delta": "Изменение структуры intent-filter",
     "shortcut_applied": "Применён короткий путь",
     "timeout": "Превышен лимит времени",
 }
@@ -1277,6 +1365,7 @@ _MARKDOWN_SIGNAL_LABELS_EN = {
     "c05_static_evidence": "Static added-code evidence",
     "manifest_component_delta": "Manifest component delta",
     "manifest_permission_delta": "Requested permission name delta",
+    "manifest_filter_delta": "Manifest intent-filter structure delta",
     "shortcut_applied": "Shortcut applied",
     "timeout": "Timeout exceeded",
 }
@@ -1365,6 +1454,8 @@ def _hint_fragment(item: dict) -> str | None:
         return _manifest_component_description(item)
     if signal_type == "manifest_permission_delta":
         return _manifest_permission_description(item)
+    if signal_type == "manifest_filter_delta":
+        return _manifest_filter_description(item)
 
     if signal_type == "layer_score":
         return "{ref}={magnitude:.2f}".format(ref=ref.strip(), magnitude=magnitude)
@@ -1427,6 +1518,8 @@ def render_single_evidence(evidence: dict, locale: str = "ru") -> str:
         signal = "{}: {}".format(signal, _manifest_component_description(evidence))
     if signal_type == "manifest_permission_delta":
         signal = "{}: {}".format(signal, _manifest_permission_description(evidence))
+    if signal_type == "manifest_filter_delta":
+        signal = "{}: {}".format(signal, _manifest_filter_description(evidence))
     return "| {stage} | {signal} | {magnitude:.2f} | {ref} |".format(
         stage=stage,
         signal=signal,

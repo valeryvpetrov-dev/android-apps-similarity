@@ -310,6 +310,13 @@ except Exception:
     )
 
 try:
+    from script.manifest_filter_evidence import build_manifest_filter_delta
+except Exception:
+    from manifest_filter_evidence import (  # type: ignore[no-redef]
+        build_manifest_filter_delta,
+    )
+
+try:
     from script.added_code_direct_evidence import (
         ADDED_CODE_DIRECT_EVIDENCE_POLICY_ID,
         build_added_code_direct_evidence_fields,
@@ -3130,6 +3137,10 @@ def _build_shortcut_pair_row(
         apk_a,
         apk_b,
     )
+    pair_row["manifest_filter_delta"] = build_manifest_filter_delta(
+        apk_a,
+        apk_b,
+    )
 
     # DEEP-26-SHORTCUT-EVIDENCE-FILL: пробросить per_view_scores из screening,
     # чтобы collect_evidence_from_pairwise построил per-layer Evidence.
@@ -3469,6 +3480,10 @@ def _compute_pair_row_with_caches(
         apk_b,
     )
     pair_row["manifest_permission_delta"] = build_manifest_permission_delta(
+        apk_a,
+        apk_b,
+    )
+    pair_row["manifest_filter_delta"] = build_manifest_filter_delta(
         apk_a,
         apk_b,
     )
