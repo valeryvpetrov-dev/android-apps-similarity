@@ -44,8 +44,10 @@ def _extract_permission_names(apk_path: Path) -> set[str]:
         if getattr(node, "tag", None) not in PERMISSION_ELEMENTS:
             continue
         name = node.get(_ANDROID_NAME)
-        if not isinstance(name, str) or not name:
+        if not isinstance(name, str):
             raise ValueError("missing_android_name")
+        if not name or any(character.isspace() for character in name):
+            raise ValueError("malformed_android_name")
         names.add(name)
     return names
 

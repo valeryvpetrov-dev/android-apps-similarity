@@ -178,6 +178,24 @@ class ManifestPermissionEvidenceTest(unittest.TestCase):
         self.assertEqual(record["removed"], [])
         self.assertIn("missing_android_name", record["extraction_error"])
 
+    def test_whitespace_in_android_name_fails_without_silent_normalization(
+        self,
+    ) -> None:
+        for invalid_name in ("   ", " android.permission.CAMERA "):
+            with self.subTest(invalid_name=invalid_name):
+                record = self._build(
+                    _manifest(),
+                    _manifest(_permission(invalid_name)),
+                )
+
+                self.assertEqual(record["extraction_status"], "failed")
+                self.assertEqual(record["added"], [])
+                self.assertEqual(record["removed"], [])
+                self.assertIn(
+                    "malformed_android_name",
+                    record["extraction_error"],
+                )
+
     def test_malformed_binary_axml_fails_instead_of_becoming_absence(self) -> None:
         _FakeApk.manifests = {
             "left.apk": {"manifest": _manifest()},
