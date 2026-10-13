@@ -660,6 +660,10 @@ def collect_evidence_from_pairwise(pair_row: dict) -> list[dict]:
     if manifest_filter_evidence is not None:
         evidence.append(manifest_filter_evidence)
 
+    method_body_change = pair_row.get("method_body_change_evidence")
+    if isinstance(method_body_change, dict) and method_body_change.get("signal_type") == "method_body_change":
+        evidence.append(dict(method_body_change))
+
     views_used = pair_row.get("views_used")
     per_view_scores = _extract_per_view_scores(pair_row)
 
@@ -1112,6 +1116,17 @@ def _manifest_filter_description(item: dict) -> str:
     return "; ".join(fragments)
 
 
+def _method_body_change_description(item: dict) -> str:
+    if item.get("comparison_status") != "observed":
+        return "Недостаточно совместимых отпечатков для сравнения тел методов"
+    methods = item.get("changed_methods")
+    names = [value["method_id"] for value in methods
+             if isinstance(value, dict) and isinstance(value.get("method_id"), str)] if isinstance(methods, list) else []
+    if not names:
+        return "В сравниваемых отпечатках методов различия не найдены"
+    return "Изменился отпечаток тела метода: {}".format(", ".join(names))
+
+
 def _signal_description(signal_type: str, ref: str, item: dict | None = None) -> str:
     if signal_type == "layer_score":
         return "сходство по слою {}".format(ref)
@@ -1121,6 +1136,8 @@ def _signal_description(signal_type: str, ref: str, item: dict | None = None) ->
         return _manifest_permission_description(item)
     if signal_type == "manifest_filter_delta" and isinstance(item, dict):
         return _manifest_filter_description(item)
+    if signal_type == "method_body_change" and isinstance(item, dict):
+        return _method_body_change_description(item)
     if signal_type in _SIGNAL_LABELS:
         return _SIGNAL_LABELS[signal_type]
     return "сигнал {}".format(signal_type)
@@ -1140,6 +1157,7 @@ def _evidence_sort_key(item: dict) -> tuple[int, int, float]:
             "manifest_component_delta",
             "manifest_permission_delta",
             "manifest_filter_delta",
+            "method_body_change",
         }
         and magnitude > 0.0
         else 1
@@ -1456,6 +1474,8 @@ def _hint_fragment(item: dict) -> str | None:
         return _manifest_permission_description(item)
     if signal_type == "manifest_filter_delta":
         return _manifest_filter_description(item)
+    if signal_type == "method_body_change":
+        return _method_body_change_description(item)
 
     if signal_type == "layer_score":
         return "{ref}={magnitude:.2f}".format(ref=ref.strip(), magnitude=magnitude)
@@ -1520,6 +1540,8 @@ def render_single_evidence(evidence: dict, locale: str = "ru") -> str:
         signal = "{}: {}".format(signal, _manifest_permission_description(evidence))
     if signal_type == "manifest_filter_delta":
         signal = "{}: {}".format(signal, _manifest_filter_description(evidence))
+    if signal_type == "method_body_change":
+        signal = _method_body_change_description(evidence)
     return "| {stage} | {signal} | {magnitude:.2f} | {ref} |".format(
         stage=stage,
         signal=signal,

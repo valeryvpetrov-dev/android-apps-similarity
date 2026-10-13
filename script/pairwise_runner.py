@@ -296,6 +296,11 @@ except Exception:
     from evidence_formatter import collect_evidence_from_pairwise  # type: ignore[no-redef]
 
 try:
+    from script.method_body_change_evidence import build_method_body_change_evidence
+except ImportError:
+    from method_body_change_evidence import build_method_body_change_evidence
+
+try:
     from script.manifest_component_evidence import build_manifest_component_delta
 except Exception:
     from manifest_component_evidence import (  # type: ignore[no-redef]
@@ -1680,6 +1685,12 @@ def load_layers_for_pairwise(
             code_v4_shingled
         )
         or flatten_code_method_fingerprints(code_v4),
+        # Сохраняем происхождение отдельно: независимый fallback сторон
+        # выше пригоден для старых политик, но не для факта изменения тела.
+        "code_method_fingerprint_views": {
+            "code_v4_shingled": code_v4_shingled,
+            "code_v4": code_v4,
+        },
         "metadata": normalize_pairwise_layer_tokens("metadata", feature_bundle.get("metadata", set())),
         "component": normalize_pairwise_layer_tokens("component", feature_bundle.get("component", {})),
         "resource": normalize_pairwise_layer_tokens("resource", feature_bundle.get("resource", {})),
@@ -3115,6 +3126,10 @@ def _build_shortcut_pair_row(
     }
 
     shortcut_discovery_cache: dict[str, str | None] = {}
+    pair_row["method_body_change_evidence"] = build_method_body_change_evidence(
+        {}, {}, selected_layers,
+    )
+    pair_row["method_body_change_evidence"]["reason"] = "shortcut_without_method_extraction"
     apk_a = resolve_apk_path(
         candidate,
         app_a_raw,
@@ -3448,6 +3463,13 @@ def _compute_pair_row_with_caches(
             }
         )
 
+    # Только готовые признаки из основного пути; канал не запускает извлечение
+    # и не участвует в выборе итоговой оценки.
+    pair_row["method_body_change_evidence"] = build_method_body_change_evidence(
+        layer_cache.get((apk_a, decoded_a), {}).get("code_method_fingerprint_views", {}),
+        layer_cache.get((apk_b, decoded_b), {}).get("code_method_fingerprint_views", {}),
+        selected_layers,
+    )
     _attach_semantic_multiview_check(
         pair_row=pair_row,
         apk_a=apk_a,
