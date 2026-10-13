@@ -71,7 +71,7 @@ def _extract_components(apk_path: Path) -> set[tuple[str, str]]:
 
     get_manifest_xml = getattr(apk, "get_android_manifest_xml", None)
     manifest = get_manifest_xml() if callable(get_manifest_xml) else None
-    if manifest is None or _local_name(getattr(manifest, "tag", "")) != "manifest":
+    if manifest is None or getattr(manifest, "tag", None) != "manifest":
         raise ValueError("manifest_xml_missing")
 
     package_raw = manifest.get("package")
@@ -83,13 +83,13 @@ def _extract_components(apk_path: Path) -> set[tuple[str, str]]:
     applications = [
         node
         for node in list(manifest)
-        if _local_name(getattr(node, "tag", "")) == "application"
+        if getattr(node, "tag", None) == "application"
     ]
     if len(applications) > 1:
         raise ValueError("multiple_application_nodes")
     if applications:
         for node in list(applications[0]):
-            component_type = _local_name(getattr(node, "tag", ""))
+            component_type = getattr(node, "tag", None)
             if component_type not in COMPONENT_TYPES:
                 continue
             raw_name = node.get(_ANDROID_NAME)
@@ -97,11 +97,6 @@ def _extract_components(apk_path: Path) -> set[tuple[str, str]]:
                 (component_type, _full_component_name(package_name, raw_name))
             )
     return components
-
-
-def _local_name(tag: object) -> str:
-    value = str(tag)
-    return value.rsplit("}", 1)[-1] if "}" in value else value
 
 
 def _component_rows(components: set[tuple[str, str]]) -> list[dict[str, str]]:

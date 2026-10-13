@@ -50,6 +50,12 @@ class _FakeApk:
             for name in self.payload.get(key, []):
                 attributes = {android_name: name} if name is not None else {}
                 ET.SubElement(application, tag, attributes)
+        for name in self.payload.get("foreign_activities", []):
+            ET.SubElement(
+                application,
+                "{urn:fake}activity",
+                {android_name: name},
+            )
         return manifest
 
     def get_activities(self) -> list[str]:
@@ -197,6 +203,19 @@ class ManifestComponentEvidenceTest(unittest.TestCase):
         self.assertEqual(record["added"], [])
         self.assertEqual(record["removed"], [])
         self.assertIn("missing_android_name", record["extraction_error"])
+
+    def test_foreign_namespace_activity_is_not_an_android_component(self) -> None:
+        _FakeApk.manifests["right.apk"] = dict(_FakeApk.manifests["left.apk"])
+        _FakeApk.manifests["right.apk"]["foreign_activities"] = [
+            ".ForeignActivity"
+        ]
+
+        record = self._build()
+
+        self.assertEqual(record["extraction_status"], "complete")
+        self.assertEqual(record["magnitude"], 0.0)
+        self.assertEqual(record["added"], [])
+        self.assertEqual(record["removed"], [])
 
 
 if __name__ == "__main__":
