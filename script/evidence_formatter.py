@@ -665,6 +665,10 @@ def collect_evidence_from_pairwise(pair_row: dict) -> list[dict]:
     if isinstance(method_body_change, dict) and method_body_change.get("signal_type") == "method_body_change":
         evidence.append(dict(method_body_change))
 
+    added_call_site = pair_row.get("added_call_site_evidence")
+    if isinstance(added_call_site, dict) and added_call_site.get("signal_type") == "added_call_site":
+        evidence.append(dict(added_call_site))
+
     views_used = pair_row.get("views_used")
     per_view_scores = _extract_per_view_scores(pair_row)
 
@@ -1128,6 +1132,42 @@ def _method_body_change_description(item: dict) -> str:
     return "Изменился отпечаток тела метода: {}".format(", ".join(names))
 
 
+def _call_site_address(value: object) -> str | None:
+    if not isinstance(value, dict):
+        return None
+    parts = (value.get("dex_entry"), value.get("class_descriptor"), value.get("method_signature"))
+    if not all(isinstance(part, str) and part for part in parts):
+        return None
+    return "{}:{}->{}".format(*parts)
+
+
+def _added_call_site_description(item: dict) -> str:
+    status = item.get("status")
+    if status == "no_change":
+        return "В сравниваемых последовательностях инструкций добавленный вызов не найден"
+    if status != "success":
+        return "Точный адрес добавленного вызова недоступен"
+    caller = _call_site_address(item.get("caller"))
+    callee = _call_site_address(item.get("callee"))
+    instruction = item.get("instruction")
+    index = instruction.get("instruction_index") if isinstance(instruction, dict) else None
+    canonical = instruction.get("canonical_smali") if isinstance(instruction, dict) else None
+    if caller is None or callee is None or type(index) is not int or not isinstance(canonical, str):
+        return "Точный адрес добавленного вызова недоступен"
+    return (
+        "Добавлен вызов в {caller}, index {index} ({basis}): {instruction}; цель {callee}"
+    ).format(
+        caller=caller,
+        index=index,
+        basis=INDEX_BASIS_LABEL,
+        instruction=canonical,
+        callee=callee,
+    )
+
+
+INDEX_BASIS_LABEL = "decoded smali executable instruction, 0-based"
+
+
 def _signal_description(signal_type: str, ref: str, item: dict | None = None) -> str:
     if signal_type == "layer_score":
         return "сходство по слою {}".format(ref)
@@ -1139,6 +1179,8 @@ def _signal_description(signal_type: str, ref: str, item: dict | None = None) ->
         return _manifest_filter_description(item)
     if signal_type == "method_body_change" and isinstance(item, dict):
         return _method_body_change_description(item)
+    if signal_type == "added_call_site" and isinstance(item, dict):
+        return _added_call_site_description(item)
     if signal_type in _SIGNAL_LABELS:
         return _SIGNAL_LABELS[signal_type]
     return "сигнал {}".format(signal_type)
@@ -1159,6 +1201,7 @@ def _evidence_sort_key(item: dict) -> tuple[int, int, float]:
             "manifest_permission_delta",
             "manifest_filter_delta",
             "method_body_change",
+            "added_call_site",
         }
         and magnitude > 0.0
         else 1
@@ -1372,6 +1415,7 @@ _MARKDOWN_SIGNAL_LABELS_RU = {
     "manifest_component_delta": "Изменение компонентов манифеста",
     "manifest_permission_delta": "Изменение имён запрошенных разрешений",
     "manifest_filter_delta": "Изменение структуры intent-filter",
+    "added_call_site": "Точный адрес добавленного вызова",
     "shortcut_applied": "Применён короткий путь",
     "timeout": "Превышен лимит времени",
 }
@@ -1385,6 +1429,7 @@ _MARKDOWN_SIGNAL_LABELS_EN = {
     "manifest_component_delta": "Manifest component delta",
     "manifest_permission_delta": "Requested permission name delta",
     "manifest_filter_delta": "Manifest intent-filter structure delta",
+    "added_call_site": "Exact added call site",
     "shortcut_applied": "Shortcut applied",
     "timeout": "Timeout exceeded",
 }
@@ -1477,6 +1522,8 @@ def _hint_fragment(item: dict) -> str | None:
         return _manifest_filter_description(item)
     if signal_type == "method_body_change":
         return _method_body_change_description(item)
+    if signal_type == "added_call_site":
+        return _added_call_site_description(item)
 
     if signal_type == "layer_score":
         return "{ref}={magnitude:.2f}".format(ref=ref.strip(), magnitude=magnitude)
@@ -1545,6 +1592,8 @@ def render_single_evidence(evidence: dict, locale: str = "ru") -> str:
         # Markdown проходит через HTML-рендер: <init> должен остаться текстом,
         # а разделитель | внутри идентификатора — содержимым одной ячейки.
         signal = escape(_method_body_change_description(evidence)).replace("|", "&#124;")
+    if signal_type == "added_call_site":
+        signal = escape(_added_call_site_description(evidence)).replace("|", "&#124;")
     return "| {stage} | {signal} | {magnitude:.2f} | {ref} |".format(
         stage=stage,
         signal=signal,

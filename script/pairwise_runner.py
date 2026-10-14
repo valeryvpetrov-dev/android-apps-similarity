@@ -301,6 +301,11 @@ except ImportError:
     from method_body_change_evidence import build_method_body_change_evidence
 
 try:
+    from script.call_site_evidence import build_added_call_site_evidence
+except ImportError:
+    from call_site_evidence import build_added_call_site_evidence
+
+try:
     from script.manifest_component_evidence import build_manifest_component_delta
 except Exception:
     from manifest_component_evidence import (  # type: ignore[no-redef]
@@ -3130,6 +3135,9 @@ def _build_shortcut_pair_row(
         {}, {}, selected_layers,
     )
     pair_row["method_body_change_evidence"]["reason"] = "shortcut_without_method_extraction"
+    pair_row["added_call_site_evidence"] = build_added_call_site_evidence(
+        None, None, reason="shortcut_without_decoded_scan",
+    )
     apk_a = resolve_apk_path(
         candidate,
         app_a_raw,
@@ -3469,6 +3477,9 @@ def _compute_pair_row_with_caches(
         layer_cache.get((apk_a, decoded_a), {}).get("code_method_fingerprint_views", {}),
         layer_cache.get((apk_b, decoded_b), {}).get("code_method_fingerprint_views", {}),
         selected_layers,
+    )
+    pair_row["added_call_site_evidence"] = build_added_call_site_evidence(
+        decoded_a, decoded_b,
     )
     _attach_semantic_multiview_check(
         pair_row=pair_row,
