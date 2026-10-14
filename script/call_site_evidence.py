@@ -19,7 +19,7 @@ MAX_TOTAL_BYTES = 128 * 1024 * 1024
 MAX_METHODS = 200_000
 MAX_INSTRUCTIONS = 4_000_000
 
-_DEX_DIR = re.compile(r"smali(?:_classes([2-9][0-9]*))?")
+_DEX_DIR = re.compile(r"smali(?:_classes((?:[2-9]|[1-9][0-9]+)))?")
 _CLASS = re.compile(r"^\.class(?:\s+\S+)*\s+(L[^;\s]+;)$")
 _METHOD = re.compile(r"^\.method(?:\s+\S+)*\s+([^\s]+\([^)]*\)\S+)$")
 _OPCODE = re.compile(r"^[a-z][a-z0-9/-]*(?:\s|$)")
@@ -147,6 +147,10 @@ def _parse_smali(path: Path, dex_entry: str) -> list[_Method]:
 
         if line.startswith(".method"):
             raise _UnsupportedSmali("nested_method")
+        if line.startswith(".annotation") or line.startswith(".subannotation"):
+            # Значения аннотаций синтаксически похожи на инструкции. В этой
+            # ограниченной версии не угадываем их границы и не искажаем индекс.
+            raise _UnsupportedSmali("unsupported_method_annotation")
         if payload_end is not None:
             if line == payload_end:
                 payload_end = None
@@ -229,16 +233,25 @@ def _inventory(decoded_dir: str | Path | None) -> dict[str, list[_Method]]:
 def _unique_insertion(left: tuple[str, ...], right: tuple[str, ...]) -> tuple[int, str] | None:
     if len(right) != len(left) + 1:
         return None
-    candidates = [
-        index
-        for index in range(len(right))
-        if right[:index] + right[index + 1 :] == left
-    ]
-    if len(candidates) != 1:
-        if len(candidates) > 1:
-            raise _UnsupportedSmali("ambiguous_insertion_position")
+    left_size = len(left)
+    prefix_size = 0
+    while prefix_size < left_size and left[prefix_size] == right[prefix_size]:
+        prefix_size += 1
+
+    suffix_size = 0
+    while (
+        suffix_size < left_size
+        and left[left_size - suffix_size - 1] == right[left_size - suffix_size]
+    ):
+        suffix_size += 1
+
+    first_candidate = left_size - suffix_size
+    last_candidate = prefix_size
+    if first_candidate > last_candidate:
         return None
-    return candidates[0], right[candidates[0]]
+    if first_candidate < last_candidate:
+        raise _UnsupportedSmali("ambiguous_insertion_position")
+    return first_candidate, right[first_candidate]
 
 
 def _address(method: _Method) -> dict[str, str]:

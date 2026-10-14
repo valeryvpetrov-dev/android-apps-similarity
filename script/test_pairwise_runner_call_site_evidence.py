@@ -59,6 +59,32 @@ class PairwiseCallSiteEvidenceTests(unittest.TestCase):
         self.assertEqual(result["added_call_site_evidence"]["status"], "unknown")
         self.assertEqual(result["full_similarity_score"], 0.95)
 
+    def test_disabled_code_layer_does_not_scan_decoded_dirs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            apk_a, apk_b = root / "a.apk", root / "b.apk"
+            apk_a.touch()
+            apk_b.touch()
+            candidate = {
+                "app_a": {"app_id": "a", "apk_path": str(apk_a), "decoded_dir": str(root / "decoded-a")},
+                "app_b": {"app_id": "b", "apk_path": str(apk_b), "decoded_dir": str(root / "decoded-b")},
+            }
+            bundles = [{"resource": {"same"}}, {"resource": {"same"}}]
+            unknown = {"signal_type": "added_call_site", "status": "unknown"}
+            with mock.patch.object(pairwise_runner, "extract_all_features", side_effect=bundles), \
+                 mock.patch.object(pairwise_runner, "build_added_call_site_evidence", return_value=unknown) as build, \
+                 mock.patch.object(pairwise_runner, "_attach_semantic_multiview_check"), \
+                 mock.patch.object(pairwise_runner, "collect_signature_match", return_value={}), \
+                 mock.patch.object(pairwise_runner, "build_packaging_evidence_fields", return_value={}):
+                result = pairwise_runner._compute_pair_row_with_caches(
+                    candidate, selected_layers=["resource"], metric="jaccard", threshold=0.1,
+                    ins_block_sim_threshold=0.8, ged_timeout_sec=1, processes_count=1,
+                    threads_count=1, layer_cache={}, code_cache={}, apk_discovery_cache={},
+                )
+
+        build.assert_called_once_with(None, None, reason="code_layer_not_selected")
+        self.assertEqual(result["added_call_site_evidence"]["status"], "unknown")
+
 
 if __name__ == "__main__":
     unittest.main()

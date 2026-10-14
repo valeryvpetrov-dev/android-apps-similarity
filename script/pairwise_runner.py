@@ -3478,9 +3478,14 @@ def _compute_pair_row_with_caches(
         layer_cache.get((apk_b, decoded_b), {}).get("code_method_fingerprint_views", {}),
         selected_layers,
     )
-    pair_row["added_call_site_evidence"] = build_added_call_site_evidence(
-        decoded_a, decoded_b,
-    )
+    if "code" in selected_layers:
+        pair_row["added_call_site_evidence"] = build_added_call_site_evidence(
+            decoded_a, decoded_b,
+        )
+    else:
+        pair_row["added_call_site_evidence"] = build_added_call_site_evidence(
+            None, None, reason="code_layer_not_selected",
+        )
     _attach_semantic_multiview_check(
         pair_row=pair_row,
         apk_a=apk_a,

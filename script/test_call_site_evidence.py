@@ -140,6 +140,23 @@ class AddedCallSiteEvidenceTests(unittest.TestCase):
         self.assertEqual(result["status"], "success")
         self.assertEqual(result["instruction"]["instruction_index"], 1)
 
+    def test_method_annotation_is_unknown_instead_of_fake_instruction_index(self) -> None:
+        annotation = [
+            ".annotation runtime Lcom/example/Marker;",
+            "value = \"x\"",
+            ".end annotation",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            left, right = _build_pair(
+                Path(tmp),
+                [*annotation, "return-void"],
+                [*annotation, CALL, "return-void"],
+            )
+            result = self.compare(left, right)
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["reason"], "unsupported_method_annotation")
+        self.assertIsNone(result["instruction"])
+
     def test_identical_methods_are_bounded_no_change_without_absence_claim(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             instructions = ["const/4 v0, 0x0", "return-void"]
@@ -206,6 +223,45 @@ class AddedCallSiteEvidenceTests(unittest.TestCase):
         self.assertEqual(result["status"], "unknown")
         self.assertEqual(result["reason"], "callee_declaration_not_unique")
         self.assertIsNone(result["instruction"])
+
+    def test_callee_duplicate_in_classes10_is_not_skipped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            left, right = _build_pair(Path(tmp), ["return-void"], [CALL, "return-void"])
+            _write_class(right, CALLEE_CLASS, CALLEE_SIGNATURE, ["return-void"], "smali_classes10")
+            result = self.compare(left, right)
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["reason"], "callee_declaration_not_unique")
+
+    def test_caller_duplicate_in_classes10_is_not_skipped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            left, right = _build_pair(Path(tmp), ["return-void"], [CALL, "return-void"])
+            _write_class(
+                right,
+                CALLER_CLASS,
+                CALLER_SIGNATURE,
+                [CALL, "return-void"],
+                "smali_classes10",
+            )
+            result = self.compare(left, right)
+        self.assertEqual(result["status"], "unknown")
+        self.assertEqual(result["reason"], "caller_declaration_not_unique")
+
+    def test_unique_insertion_scan_does_not_slice_sequences(self) -> None:
+        class NoSliceSequence:
+            def __init__(self, values):
+                self.values = tuple(values)
+
+            def __len__(self):
+                return len(self.values)
+
+            def __getitem__(self, key):
+                if isinstance(key, slice):
+                    raise AssertionError("insertion scan must stay linear and avoid slices")
+                return self.values[key]
+
+        left = NoSliceSequence(("a", "b", "c"))
+        right = NoSliceSequence(("a", "b", CALL, "c"))
+        self.assertEqual(call_site_evidence._unique_insertion(left, right), (2, CALL))
 
     def test_missing_empty_and_malformed_input_are_unknown(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
