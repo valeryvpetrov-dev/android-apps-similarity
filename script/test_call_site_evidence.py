@@ -304,7 +304,7 @@ class AddedCallSiteEvidenceTests(unittest.TestCase):
         self.assertEqual(pair_items, [record])
         plain = evidence_formatter.format_evidence_as_text(pair_items)[0]
         self.assertIn("classes.dex:Lexample/A&B|C;-><init>()V", plain)
-        self.assertIn("index 1", plain)
+        self.assertIn("индекс инструкции 1 (от нуля в декодированном smali)", plain)
         self.assertIn("classes2.dex:Lexample/Payload;->observe()V", plain)
         markdown = evidence_formatter.render_single_evidence(record)
         self.assertIn("A&amp;B&#124;C", markdown)

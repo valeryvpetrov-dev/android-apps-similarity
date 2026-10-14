@@ -1155,17 +1155,14 @@ def _added_call_site_description(item: dict) -> str:
     if caller is None or callee is None or type(index) is not int or not isinstance(canonical, str):
         return "Точный адрес добавленного вызова недоступен"
     return (
-        "Добавлен вызов в {caller}, index {index} ({basis}): {instruction}; цель {callee}"
+        "Добавлен вызов в {caller}, индекс инструкции {index} "
+        "(от нуля в декодированном smali): {instruction}; цель {callee}"
     ).format(
         caller=caller,
         index=index,
-        basis=INDEX_BASIS_LABEL,
         instruction=canonical,
         callee=callee,
     )
-
-
-INDEX_BASIS_LABEL = "decoded smali executable instruction, 0-based"
 
 
 def _signal_description(signal_type: str, ref: str, item: dict | None = None) -> str:
