@@ -87,11 +87,11 @@ def _filter_row(parent_type: str, parent_name: str, node: Any) -> dict[str, Any]
     }
 
 
-def _identity(row: dict[str, Any]) -> str:
+def _identity(row: Any) -> str:
     return json.dumps(row, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
 
 
-def _extract_filters(apk_path: Path) -> Counter[str]:
+def _extract_filters(apk_path: Path) -> tuple[Counter[str], Counter[tuple[str, str]]]:
     if not apk_path.is_file():
         raise FileNotFoundError(str(apk_path))
 
@@ -121,6 +121,7 @@ def _extract_filters(apk_path: Path) -> Counter[str]:
         raise ValueError("multiple_application_nodes")
 
     filters: Counter[str] = Counter()
+    parents: Counter[tuple[str, str]] = Counter()
     if applications:
         for component in list(applications[0]):
             parent_type = getattr(component, "tag", None)
@@ -131,12 +132,11 @@ def _extract_filters(apk_path: Path) -> Counter[str]:
                 for child in list(component)
                 if getattr(child, "tag", None) == "intent-filter"
             ]
-            if not direct_filters:
-                continue
             parent_name = _full_component_name(package_name, component.get(_ANDROID_NAME))
+            parents[(parent_type, parent_name)] += 1
             for filter_node in direct_filters:
                 filters[_identity(_filter_row(parent_type, parent_name, filter_node))] += 1
-    return filters
+    return filters, parents
 
 
 def _delta_rows(delta: Counter[str]) -> list[dict[str, Any]]:
@@ -157,6 +157,77 @@ def _delta_rows(delta: Counter[str]) -> list[dict[str, Any]]:
     return rows
 
 
+def _classify_filter_transition(
+    left: Counter[str] | None,
+    right: Counter[str] | None,
+    left_parents: Counter[tuple[str, str]],
+    right_parents: Counter[tuple[str, str]],
+) -> dict[str, Any]:
+    """Describe one minimal observed transition, never reconstruct edit history.
+
+    Filters have no stable identifier. We cancel equal structures and classify
+    only one residual structure per side. Duplicated affected filters/parents,
+    multiple residuals, replacements and compound changes remain unknown.
+    """
+    result: dict[str, Any] = {
+        "classification_scope": "single_filter_structural_transition_v1",
+        "classification_status": "unknown",
+        "classification_reason": "extraction_failed",
+        "atomic_changes": [],
+    }
+    if left is None or right is None:
+        return result
+    added, removed = right - left, left - right
+    if not added and not removed:
+        return dict(result, classification_status="unchanged", classification_reason="equal_structure")
+    result["classification_reason"] = "ambiguous_or_unsupported_transition"
+    if sum(added.values()) > 1 or sum(removed.values()) > 1:
+        return result
+    # An identical surviving occurrence makes object identity ambiguous.
+    for key in added.keys() | removed.keys():
+        if left[key] > 1 or right[key] > 1:
+            return result
+    before = json.loads(next(iter(removed))) if removed else None
+    after = json.loads(next(iter(added))) if added else None
+
+    def parent(row: dict[str, Any]) -> tuple[str, str]:
+        return row["parent_type"], row["parent_name"]
+
+    for row in (before, after):
+        if row is not None and (left_parents[parent(row)] > 1 or right_parents[parent(row)] > 1):
+            return result
+    change: dict[str, Any] = {"before": before, "after": after}
+    if before is None:
+        change["operator_id"] = "manifest.filter.add"
+    elif after is None:
+        change["operator_id"] = "manifest.filter.remove"
+    elif parent(before) != parent(after):
+        body_keys = ("actions", "categories", "data", "attributes")
+        if (any(before[key] != after[key] for key in body_keys)
+                or any(left_parents[key] != 1 or right_parents[key] != 1
+                       for key in (parent(before), parent(after)))):
+            return result
+        change["operator_id"] = "manifest.filter.move"
+    else:
+        differing = [key for key in ("actions", "categories", "data", "attributes")
+                     if before[key] != after[key]]
+        if len(differing) != 1 or differing[0] == "attributes":
+            return result
+        field = differing[0]
+        old = Counter(_identity(value) for value in before[field])
+        new = Counter(_identity(value) for value in after[field])
+        inserted, deleted = new - old, old - new
+        if sum(inserted.values()) + sum(deleted.values()) != 1:
+            return result
+        direction, delta = ("add", inserted) if inserted else ("remove", deleted)
+        kind = {"actions": "action", "categories": "category", "data": "data"}[field]
+        change.update(operator_id=f"manifest.filter.{kind}.{direction}",
+                      element_kind=kind, element=json.loads(next(iter(delta))))
+    return dict(result, classification_status="observed",
+                classification_reason="unique_minimal_structural_transition",
+                atomic_changes=[change])
+
+
 def build_manifest_filter_delta(
     apk_a: str | Path | None,
     apk_b: str | Path | None,
@@ -169,6 +240,8 @@ def build_manifest_filter_delta(
     right_sha256 = None
     left_filters: Counter[str] | None = None
     right_filters: Counter[str] | None = None
+    left_parents: Counter[tuple[str, str]] = Counter()
+    right_parents: Counter[tuple[str, str]] = Counter()
 
     for side, path in (("left", left_path), ("right", right_path)):
         if path is None:
@@ -176,14 +249,14 @@ def build_manifest_filter_delta(
             continue
         try:
             digest = _sha256(path)
-            filters = _extract_filters(path)
+            filters, parents = _extract_filters(path)
         except Exception as error:
             errors.append("{}: {}".format(side, error))
             continue
         if side == "left":
-            left_sha256, left_filters = digest, filters
+            left_sha256, left_filters, left_parents = digest, filters, parents
         else:
-            right_sha256, right_filters = digest, filters
+            right_sha256, right_filters, right_parents = digest, filters, parents
 
     if left_path is not None and left_sha256 is None:
         try:
@@ -217,6 +290,7 @@ def build_manifest_filter_delta(
         "left_sha256": left_sha256,
         "right_sha256": right_sha256,
     }
+    record.update(_classify_filter_transition(left_filters, right_filters, left_parents, right_parents))
     if not complete:
         record["extraction_error"] = (
             "; ".join(errors) or "unknown_extraction_error"

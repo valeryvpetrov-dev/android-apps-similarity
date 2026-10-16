@@ -11,7 +11,7 @@ from script import pairwise_runner
 
 
 def _record(*, magnitude: int = 1, status: str = "complete") -> dict:
-    return {
+    record = {
         "source_stage": "pairwise",
         "signal_type": "manifest_filter_delta",
         "ref": "R_manifest_filter_delta",
@@ -45,6 +45,14 @@ def _record(*, magnitude: int = 1, status: str = "complete") -> dict:
         "left_sha256": "a" * 64,
         "right_sha256": "b" * 64,
     }
+
+    record.update(classification_status=("unknown" if status != "complete" else "observed" if magnitude else "unchanged"),
+                  classification_scope="single_filter_structural_transition_v1",
+                  atomic_changes=[])
+    if status == "complete" and magnitude:
+        record["atomic_changes"] = [{"operator_id": "manifest.filter.add", "before": None,
+                                     "after": {key: value for key, value in record["added"][0].items() if key != "count"}}]
+    return record
 
 
 class NamedFilterFormatterIntegrationTest(unittest.TestCase):
@@ -86,7 +94,20 @@ class NamedFilterFormatterIntegrationTest(unittest.TestCase):
             self.assertIn("android.intent.category.DEFAULT", text)
             self.assertIn("scheme", text)
             self.assertIn("priority", text)
-            self.assertIn("count=1", text)
+
+    def test_legacy_structural_delta_does_not_claim_edit_operations(self) -> None:
+        record = _record()
+        record.pop("classification_status")
+        record.pop("atomic_changes")
+        record["removed"] = [dict(record["added"][0], actions=["old.ACTION"])]
+        for text in (evidence_formatter.format_evidence_as_text([record])[0],
+                     evidence_formatter.format_hint_from_evidence([record]),
+                     evidence_formatter.render_single_evidence(record),
+                     evidence_formatter.evidence_to_markdown_block([record])):
+            self.assertIn("Тип изменения intent-filter не установлен", text)
+            self.assertNotIn("Добавлен intent-filter", text)
+            self.assertNotIn("Удалён intent-filter", text)
+            self.assertIn("old.ACTION", text)
 
     def test_control_and_failure_do_not_claim_absence_outside_scope(self) -> None:
         control = evidence_formatter.format_evidence_as_text(

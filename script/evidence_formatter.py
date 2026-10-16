@@ -1082,63 +1082,87 @@ def _format_filter_mapping(value: object) -> str:
     ) + "}"
 
 
+def _filter_row_description(value: dict) -> str:
+    parent_type = value.get("parent_type")
+    parent_name = value.get("parent_name")
+    if not isinstance(parent_type, str) or not isinstance(
+        parent_name, str
+    ):
+        return "неизвестный компонент"
+    details = ["{} {}".format(parent_type, parent_name)]
+    actions = value.get("actions")
+    if isinstance(actions, list) and actions:
+        details.append(
+            "action=[{}]".format(
+                ", ".join(str(action) for action in actions)
+            )
+        )
+    categories = value.get("categories")
+    if isinstance(categories, list) and categories:
+        details.append(
+            "category=[{}]".format(
+                ", ".join(str(category) for category in categories)
+            )
+        )
+    data = value.get("data")
+    if isinstance(data, list) and data:
+        details.append(
+            "data=[{}]".format(
+                ", ".join(
+                    _format_filter_mapping(entry) for entry in data
+                )
+            )
+        )
+    attributes = value.get("attributes")
+    if isinstance(attributes, dict) and attributes:
+        details.append("attrs={}".format(_format_filter_mapping(attributes)))
+    count = value.get("count")
+    if isinstance(count, int) and count > 0:
+        details.append("count={}".format(count))
+    return "; ".join(details)
+
+
 def _manifest_filter_description(item: dict) -> str:
     if item.get("extraction_status") != "complete":
         error = item.get("extraction_error")
         suffix = ": {}".format(error) if isinstance(error, str) and error else ""
         return "Не удалось извлечь структуру intent-filter{}".format(suffix)
 
-    fragments: list[str] = []
-    for field, label in (
-        ("added", "Добавлен intent-filter"),
-        ("removed", "Удалён intent-filter"),
-    ):
-        values = item.get(field)
-        if not isinstance(values, list):
-            continue
-        for value in values:
-            if not isinstance(value, dict):
-                continue
-            parent_type = value.get("parent_type")
-            parent_name = value.get("parent_name")
-            if not isinstance(parent_type, str) or not isinstance(
-                parent_name, str
-            ):
-                continue
-            details = ["{} {}".format(parent_type, parent_name)]
-            actions = value.get("actions")
-            if isinstance(actions, list) and actions:
-                details.append(
-                    "action=[{}]".format(
-                        ", ".join(str(action) for action in actions)
-                    )
-                )
-            categories = value.get("categories")
-            if isinstance(categories, list) and categories:
-                details.append(
-                    "category=[{}]".format(
-                        ", ".join(str(category) for category in categories)
-                    )
-                )
-            data = value.get("data")
-            if isinstance(data, list) and data:
-                details.append(
-                    "data=[{}]".format(
-                        ", ".join(
-                            _format_filter_mapping(entry) for entry in data
-                        )
-                    )
-                )
-            attributes = value.get("attributes")
-            if isinstance(attributes, dict) and attributes:
-                details.append("attrs={}".format(_format_filter_mapping(attributes)))
-            count = value.get("count")
-            if isinstance(count, int) and count > 0:
-                details.append("count={}".format(count))
-            fragments.append("{}: {}".format(label, "; ".join(details)))
+    changes = item.get("atomic_changes")
+    if item.get("classification_status") == "observed" and isinstance(changes, list):
+        fragments: list[str] = []
+        for change in changes:
+            operator = change.get("operator_id", "")
+            before, after = change.get("before"), change.get("after")
+            if operator in {"manifest.filter.add", "manifest.filter.remove"}:
+                label, row = (("Добавлен", after) if operator.endswith(".add")
+                              else ("Удалён", before))
+                fragments.append(f"{label} intent-filter: {_filter_row_description(row)}")
+            elif operator == "manifest.filter.move":
+                fragments.append("Одинаковая структура intent-filter наблюдается у другого компонента: "
+                                 f"{before['parent_type']} {before['parent_name']} → "
+                                 f"{_filter_row_description(after)}")
+            elif change.get("element_kind") in {"action", "category", "data"}:
+                label = "Добавлен" if operator.endswith(".add") else "Удалён"
+                element = change.get("element")
+                value = _format_filter_mapping(element) if isinstance(element, dict) else str(element)
+                row = after if after is not None else before
+                fragments.append(f"{label} элемент {change['element_kind']}={value} в intent-filter: "
+                                 f"{_filter_row_description(row)}")
+        if fragments:
+            return ("Наблюдаемое минимальное структурное изменение: " + "; ".join(fragments)
+                    + ". История редактирования по двум APK не устанавливается")
+
+    # Structural remove+add is not evidence of deleting and adding a filter.
+    fragments = []
+    for field, label in (("added", "Структура только в правом APK"),
+                         ("removed", "Структура только в левом APK")):
+        for value in item.get(field, []):
+            if isinstance(value, dict):
+                fragments.append(f"{label}: {_filter_row_description(value)}")
     if not fragments:
         return "Структура intent-filter в заявленной области не изменилась"
-    return "; ".join(fragments)
+    return "Тип изменения intent-filter не установлен; " + "; ".join(fragments)
 
 
 def _method_body_change_description(item: dict) -> str:
