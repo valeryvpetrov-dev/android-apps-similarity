@@ -142,7 +142,9 @@ class TestPairwisePackagingEvidence(unittest.TestCase):
         self.assertEqual(row["left_manifest_package_name"], "com.example.left")
         self.assertEqual(row["right_manifest_package_name"], "com.example.right")
         self.assertTrue(row["manifest_package_name_delta"])
-        self.assertTrue(row["signing_certificate_delta"])
+        # The fixture contains arbitrary CERT.RSA bytes, not a verified signer.
+        self.assertFalse(row["signing_certificate_delta"])
+        self.assertEqual(row["signing_certificate_comparison_status"], "unknown")
         self.assertTrue(row["apk_entry_layout_delta"])
         self.assertTrue(row["package_rename_evidence_applied"])
         self.assertEqual(row["package_rename_score_effect"], "none")

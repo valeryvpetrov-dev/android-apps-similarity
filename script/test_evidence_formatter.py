@@ -299,6 +299,12 @@ class TestCollectEvidenceFromPairwise(unittest.TestCase):
             "packaging_evidence_ref": "apk_packaging_profile",
             "manifest_package_name_delta": True,
             "signing_certificate_delta": True,
+            "signing_certificate_comparison_status": "changed",
+            "signing_certificate_verification_api_level": 36,
+            "left_signing_certificate_sha256s": ["a" * 64],
+            "right_signing_certificate_sha256s": ["b" * 64],
+            "left_signing_certificate_status": "verified",
+            "right_signing_certificate_status": "verified",
             "apk_entry_layout_delta": True,
             "packaging_score_included": False,
             "packaging_evidence_role": "evidence_only",
@@ -328,6 +334,10 @@ class TestCollectEvidenceFromPairwise(unittest.TestCase):
         self.assertEqual(packaging_records[0]["source_stage"], "pairwise")
         self.assertEqual(packaging_records[0]["ref"], "apk_packaging_profile")
         self.assertEqual(packaging_records[0]["magnitude"], 0.75)
+        self.assertEqual(packaging_records[0]["signing_certificate_comparison_status"], "changed")
+        self.assertEqual(packaging_records[0]["left_signing_certificate_sha256s"], ["a" * 64])
+        self.assertEqual(packaging_records[0]["right_signing_certificate_sha256s"], ["b" * 64])
+        self.assertEqual(packaging_records[0]["signing_certificate_verification_api_level"], 36)
         self.assertEqual(
             packaging_records[0]["delta_kinds"],
             ["manifest_package_name_delta", "signing_certificate_delta"],

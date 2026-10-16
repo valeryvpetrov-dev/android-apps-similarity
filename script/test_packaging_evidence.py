@@ -79,8 +79,11 @@ class TestPackagingEvidence(unittest.TestCase):
 
             with mock.patch.object(
                 packaging_evidence,
-                "extract_apk_signature_hash",
-                side_effect=lambda path: "left-hash" if Path(path) == left else "right-hash",
+                "extract_signing_certificates",
+                side_effect=lambda path: {
+                    "status": "verified", "reason": None,
+                    "sha256s": ["a" * 64 if Path(path) == left else "b" * 64],
+                },
             ):
                 fields = packaging_evidence.build_packaging_evidence_fields(left, right)
 

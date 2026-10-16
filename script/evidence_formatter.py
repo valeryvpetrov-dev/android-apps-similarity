@@ -294,6 +294,26 @@ def _build_packaging_changed_evidence(pair_row: dict) -> dict | None:
             "signing_certificate_delta": bool(
                 pair_row.get("signing_certificate_delta")
             ),
+            "signing_certificate_comparison_status": pair_row.get(
+                "signing_certificate_comparison_status", "unknown"
+            ),
+            "signing_certificate_verification_api_level": pair_row.get(
+                "signing_certificate_verification_api_level"
+            ),
+            "left_signing_certificate_sha256s": list(
+                pair_row.get("left_signing_certificate_sha256s") or []
+            ),
+            "right_signing_certificate_sha256s": list(
+                pair_row.get("right_signing_certificate_sha256s") or []
+            ),
+            "left_signing_certificate_status": pair_row.get(
+                "left_signing_certificate_status", "unknown"
+            ),
+            "right_signing_certificate_status": pair_row.get(
+                "right_signing_certificate_status", "unknown"
+            ),
+            "left_signing_certificate_reason": pair_row.get("left_signing_certificate_reason"),
+            "right_signing_certificate_reason": pair_row.get("right_signing_certificate_reason"),
             "apk_entry_layout_delta": bool(pair_row.get("apk_entry_layout_delta")),
             "manifest_or_metadata_packaging_delta": bool(
                 pair_row.get("manifest_or_metadata_packaging_delta")

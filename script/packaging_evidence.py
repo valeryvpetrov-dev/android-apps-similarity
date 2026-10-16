@@ -8,12 +8,13 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from script.signing_view import extract_apk_signature_hash
-except Exception:  # pragma: no cover - direct script import fallback
-    try:
-        from signing_view import extract_apk_signature_hash  # type: ignore[no-redef]
-    except Exception:  # pragma: no cover
-        extract_apk_signature_hash = None  # type: ignore[assignment]
+    from script.signing_certificate_evidence import (
+        VERIFICATION_API_LEVEL, extract_signing_certificates,
+    )
+except ImportError:  # direct script import fallback
+    from signing_certificate_evidence import (  # type: ignore[no-redef]
+        VERIFICATION_API_LEVEL, extract_signing_certificates,
+    )
 
 
 PACKAGING_EVIDENCE_POLICY_ID = "R_apk_packaging_evidence_policy_v1"
@@ -180,15 +181,6 @@ def extract_apk_packaging_profile(apk_path: str | Path | None) -> dict[str, Any]
     }
 
 
-def _signature_hash(apk_path: str | Path | None) -> str | None:
-    if extract_apk_signature_hash is None or apk_path is None:
-        return None
-    try:
-        return extract_apk_signature_hash(Path(apk_path))
-    except Exception:
-        return None
-
-
 def _sample_delta(left: list[str], right: list[str], limit: int = 12) -> list[str]:
     left_set = set(left)
     right_set = set(right)
@@ -215,11 +207,18 @@ def build_packaging_evidence_fields(
         or left.get("resources_arsc_present") != right.get("resources_arsc_present")
     )
 
-    left_signature = _signature_hash(apk_a)
-    right_signature = _signature_hash(apk_b)
-    signing_delta = bool(
-        left_signature and right_signature and left_signature != right_signature
+    left_certificate = extract_signing_certificates(apk_a)
+    right_certificate = extract_signing_certificates(apk_b)
+    left_hashes = left_certificate["sha256s"]
+    right_hashes = right_certificate["sha256s"]
+    certificates_known = (
+        left_certificate["status"] == right_certificate["status"] == "verified"
     )
+    certificate_comparison = (
+        ("equal" if left_hashes == right_hashes else "changed")
+        if certificates_known else "unknown"
+    )
+    signing_delta = certificate_comparison == "changed"
 
     left_layout_tokens = list(left.get("entry_layout_tokens") or [])
     right_layout_tokens = list(right.get("entry_layout_tokens") or [])
@@ -286,8 +285,18 @@ def build_packaging_evidence_fields(
         "apk_layout_native_lib_delta": native_lib_delta,
         "left_manifest_package_name": left_package,
         "right_manifest_package_name": right_package,
-        "left_signing_certificate_sha256": left_signature,
-        "right_signing_certificate_sha256": right_signature,
+        "signing_certificate_comparison_status": certificate_comparison,
+        "signing_certificate_verification_api_level": VERIFICATION_API_LEVEL,
+        "left_signing_certificate_sha256": left_hashes[0] if len(left_hashes) == 1 else None,
+        "right_signing_certificate_sha256": right_hashes[0] if len(right_hashes) == 1 else None,
+        "left_signing_certificate_sha256s": left_hashes,
+        "right_signing_certificate_sha256s": right_hashes,
+        "left_signing_certificate_status": left_certificate["status"],
+        "right_signing_certificate_status": right_certificate["status"],
+        "left_signing_certificate_reason": left_certificate["reason"],
+        "right_signing_certificate_reason": right_certificate["reason"],
+        "left_signing_certificate_verifier": left_certificate.get("verifier"),
+        "right_signing_certificate_verifier": right_certificate.get("verifier"),
         "left_apk_entry_count": int(left.get("entry_count") or 0),
         "right_apk_entry_count": int(right.get("entry_count") or 0),
         "left_dex_names": left_dex_names,
