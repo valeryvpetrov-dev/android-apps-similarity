@@ -1487,6 +1487,19 @@ def _primary_per_view_scores(
     return primary
 
 
+def default_feature_metrics():
+    return {
+        "jaccard": jaccard_similarity,
+        "cosine": cosine_similarity,
+        "containment": containment_similarity,
+        "dice": dice_similarity,
+        "overlap": overlap_similarity,
+        "shared_count": shared_count_similarity,
+        "levenshtein": levenshtein_similarity,
+        "edit_distance": levenshtein_similarity,
+    }
+
+
 def calculate_pair_score(
     app_a: dict,
     app_b: dict,
@@ -1496,39 +1509,31 @@ def calculate_pair_score(
     ged_timeout_sec: int,
     processes_count: int,
     threads_count: int,
+    *,
+    feature_metrics=None,
 ) -> float:
     if metric == "ged" and selected_layers == ["code"]:
         apk_a = app_a.get("apk_path")
         apk_b = app_b.get("apk_path")
-        if apk_a and apk_b:
-            return calculate_cfg_ged_similarity(
-                apk_a=apk_a,
-                apk_b=apk_b,
-                ins_block_sim_threshold=ins_block_sim_threshold,
-                ged_timeout_sec=ged_timeout_sec,
-                processes_count=processes_count,
-                threads_count=threads_count,
-            )
-        return 0.0
+        if not apk_a or not apk_b:
+            raise ValueError("GED code similarity requires apk_path for both APKs")
+        return calculate_cfg_ged_similarity(
+            apk_a=apk_a,
+            apk_b=apk_b,
+            ins_block_sim_threshold=ins_block_sim_threshold,
+            ged_timeout_sec=ged_timeout_sec,
+            processes_count=processes_count,
+            threads_count=threads_count,
+        )
 
     features_a = _aggregate_features_cached(app_a, selected_layers)
     features_b = _aggregate_features_cached(app_b, selected_layers)
 
-    if metric == "jaccard":
-        return jaccard_similarity(features_a, features_b)
-    if metric == "cosine":
-        return cosine_similarity(features_a, features_b)
-    if metric == "containment":
-        return containment_similarity(features_a, features_b)
-    if metric == "dice":
-        return dice_similarity(features_a, features_b)
-    if metric == "overlap":
-        return overlap_similarity(features_a, features_b)
-    if metric == "shared_count":
-        return shared_count_similarity(features_a, features_b)
-    if metric in {"levenshtein", "edit_distance"}:
-        return levenshtein_similarity(features_a, features_b)
-    raise ValueError("Unsupported screening metric: {!r}".format(metric))
+    metrics = default_feature_metrics() if feature_metrics is None else feature_metrics
+    handler = metrics.get(metric)
+    if handler is None:
+        raise ValueError("Unsupported screening metric: {!r}".format(metric))
+    return handler(features_a, features_b)
 
 
 def extract_screening_stage(config: dict) -> tuple[list[str], str, float]:
