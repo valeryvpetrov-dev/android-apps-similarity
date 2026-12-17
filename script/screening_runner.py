@@ -1529,8 +1529,9 @@ def calculate_pair_score(
     features_a = _aggregate_features_cached(app_a, selected_layers)
     features_b = _aggregate_features_cached(app_b, selected_layers)
 
-    metrics = default_feature_metrics() if feature_metrics is None else feature_metrics
-    handler = metrics.get(metric)
+    handler = default_feature_metrics().get(metric)
+    if feature_metrics is not None:
+        handler = feature_metrics.get(metric, handler)
     if handler is None:
         raise ValueError("Unsupported screening metric: {!r}".format(metric))
     return handler(features_a, features_b)
